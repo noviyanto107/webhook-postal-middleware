@@ -11,7 +11,6 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::dropIfExists('webhook_logs');
 
         Schema::create('webhook_logs', function (Blueprint $table) {
             $table->id();
