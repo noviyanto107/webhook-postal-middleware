@@ -6,8 +6,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Http;
 use App\Models\WebhookLog;
-use App\Models\WebhookDestination;
-use Carbon\Carbon;
 
 class WebhookController extends Controller
 {
@@ -15,19 +13,19 @@ class WebhookController extends Controller
     {
         try {
             // Extract data dari payload Postal
-            $payload = $request->all();
+            $root = $request->all();
+
+            // Ambil data dari payload dan perbaiki pengaksesannya
+            $message = data_get($root, 'payload.message', []);
+            $status = data_get($root, 'payload.status');
+            $details = data_get($root, 'payload.details');
+            $output = data_get($root, 'payload.output');
+            $sent_with_ssl = (bool) data_get($root, 'payload.sent_with_ssl', false); // Default false jika null
+            $timestamp_status = data_get($root, 'payload.timestamp');
+            $time = data_get($root, 'payload.time');
 
             Log::info('Webhook received from Postal:', $request->all());
 
-            // Konversi timestamp
-            $messageTimestamp = isset($payload['message']['timestamp']) 
-                ? Carbon::createFromTimestamp($payload['message']['timestamp'])->format('Y-m-d H:i:s')
-                : null;
-            
-            $responseTimestamp = isset($payload['timestamp'])
-                ? Carbon::createFromTimestamp($payload['timestamp'])->format('Y-m-d H:i:s')
-                : null;
-            
             WebhookLog::create([
                 'id_message' => $payload['message']['id'] ?? null,
                 'token' => $payload['message']['token'] ?? null,
@@ -48,44 +46,10 @@ class WebhookController extends Controller
                 'payload' => $payload,
             ]);
 
-            // Ambil sender email dari payload
-            $senderEmail = $payload['message']['from'] ?? null;
-
-            if ($senderEmail) {
-                return response()->json([
-                    'status' => 'success',
-                    'message' => 'Sender email tidak ditemukan dalam payload.'
-                ], 400);
-            }
-            
-            // Cari destination berdasarkan sender email
-            $destinations = WebhookDestination::where('sender_email', $senderEmail)
-                ->where('is_active', true)
-                ->first();
-
-            if ($destinations) {
-                // Kirim webhook payload ke destination
-                $this->forwardWebhook($payload, $destinations);
-
-                Log::info("Webhook forwarded to: {$destinations->target_url} for sender {$senderEmail}");
-
-                return response()->json([
-                    'status' => 'success',
-                    'message' => 'Webhook received, logged, and forwarded successfully.',
-                    'forwarded_to' => $destinations->target_url,
-                    'sender_email' => $senderEmail,
-                ], 200);
-            }else {
-                Log::info("No webhook destination found for sender: {$senderEmail}");
-
-                return response()->json([
-                    'status' => 'success',
-                    'message' => 'Webhook received but no destination configured',
-                    'sender' => $senderEmail,
-                    'forwarded' => false
-                ], 200);
-            }
-
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Webhook received and logged successfully.'
+            ], 200);
         } catch (\Exception $e) {
                 Log::error('Webhook error:', ['error' => $e->getMessage()]);
                 return response()->json([
