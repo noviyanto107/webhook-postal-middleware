@@ -6,6 +6,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Http;
 use App\Models\WebhookLog;
+use App\Models\SenderWebhook;
+use App\Jobs\ForwardWebhook;
 
 class WebhookController extends Controller
 {
@@ -15,36 +17,72 @@ class WebhookController extends Controller
             // Extract data dari payload Postal
             $root = $request->all();
 
-            // Ambil data dari payload dan perbaiki pengaksesannya
-            $message = data_get($root, 'payload.message', []);
-            $status = data_get($root, 'payload.status');
-            $details = data_get($root, 'payload.details');
-            $output = data_get($root, 'payload.output');
-            $sent_with_ssl = (bool) data_get($root, 'payload.sent_with_ssl', false); // Default false jika null
-            $timestamp_status = data_get($root, 'payload.timestamp');
-            $time = data_get($root, 'payload.time');
+            // Ambil data payload dan message
+            $payload = data_get($root, 'payload', []);
+            $message = data_get($payload, 'message', []);
 
+            // Ambil data dari message dan payload
+            $id_message = data_get($message, 'id');
+            $token = data_get($message, 'token');
+            $direction = data_get($message, 'direction');
+            $message_id = data_get($message, 'message_id');
+            $to = data_get($message, 'to');
+            $from = data_get($message, 'from');
+            $subject = data_get($message, 'subject');
+            $timestamp_message = data_get($message, 'timestamp');
+            $spam_status = data_get($message, 'spam_status');
+            $tag = data_get($message, 'tag');
+
+
+            $status = data_get($payload, 'status');
+            $details = data_get($payload, 'details');
+            $output = data_get($payload, 'output');
+            $sent_with_ssl = (bool) data_get($payload, 'sent_with_ssl', false); // Default false jika null
+            $timestamp_status = data_get($payload, 'timestamp');
+            $time = data_get($payload, 'time');
+
+            // Log untuk melihat payload yang diterima
             Log::info('Webhook received from Postal:', $request->all());
 
+            // Simpan ke Database webhook_logs
             WebhookLog::create([
-                'id_message' => $payload['message']['id'] ?? null,
-                'token' => $payload['message']['token'] ?? null,
-                'direction' => $payload['message']['direction'] ?? null,
-                'message_id' => $payload['message']['message_id'] ?? null,
-                'to' => $payload['message']['to'] ?? null,
-                'from' => $payload['message']['from'] ?? null,
-                'subject' => $payload['message']['subject'] ?? null,
-                'timestamp_message' => $payload['message']['timestamp'] ?? null,
-                'spam_status' => $payload['message']['spam_status'] ?? null,
-                'tag' => $payload['message']['tag'] ?? null,
-                'status' => $payload['status'] ?? null,
-                'details' => $payload['details'] ?? null,
-                'output' => $payload['output'] ?? null,
-                'sent_with_ssl' => $payload['sent_with_ssl'] ?? false,
-                'timestamp_status' => $payload['timestamp'] ?? null,
-                'time' => $payload['time'] ?? null,
-                'payload' => $payload,
+                'id_message' => $id_message,
+                'token' => $token,
+                'direction' => $direction,
+                'message_id' => $message_id,
+                'to' => $to,
+                'from' => $from,
+                'subject' => $subject,
+                'timestamp_message' => $timestamp_message,
+                'spam_status' => $spam_status,
+                'tag' => $tag,
+                'status' => $status,
+                'details' => $details,
+                'output' => $output,
+                'sent_with_ssl' => $sent_with_ssl,
+                'timestamp_status' => $timestamp_status,
+                'time' => $time,
+                'payload' => $root,
             ]);
+
+            // Lookup mapping sender -> webhook_url
+            $mapping = SenderWebhook::where('sender', $from)
+                ->where('is_active', true)
+                ->first();
+            
+            // Forward hanya jika sender terdaftar di mapping
+            if ($mapping) {
+                // Dispatch job untuk forward payload ke webhook client
+                ForwardWebhook::dispatch($root, $mapping->webhook_url);
+
+                Log::info('Forward result', [
+                    'from' => $from,
+                    'to' => $mapping->webhook_url,
+                    'status' => 'Job dispatched to forward webhook'
+                ]);
+            } else {
+                Log::info('No forwarding mapping for sender', ['from' => $from]);
+            }
 
             return response()->json([
                 'status' => 'success',
@@ -57,58 +95,5 @@ class WebhookController extends Controller
                     'message' => $e->getMessage()
                 ], 500);
         }
-    }
-
-    /**
-     * Mengirim webhook ke destination dengan retry logic
-     */
-    private function forwardWebhook($payload, $destination)
-    {
-        $maxRetries = 3;
-        $retryCount = 0;
-
-        while ($retryCount < $maxRetries) {
-            try {
-                $response = Http::timeout(10)->post($destination->target_url, [
-                    'payload' => $payload,
-                    'forwarded_from' => config('app.name'),
-                    'timestamp' => now()->toIso8601String(),
-                    'secret_key' => $destination->secret_key, // Untuk validasi di sisi penerima
-                ]);
-
-                if ($response->successful()) {
-                    Log::info("Webhook successfully forwarded", [
-                        'destination' => $destination->target_url,
-                        'sender' => $payload['message']['from'],
-                        'response_code' => $response->status()
-                    ]);
-                    return true;
-                } else {
-                    Log::warning("Webhook forward failed with status code", [
-                        'destination' => $destination->target_url,
-                        'status' => $response->status(),
-                        'retry' => $retryCount + 1
-                    ]);
-                }
-            } catch (\Exception $e) {
-                Log::error("Error forwarding webhook (attempt " . ($retryCount + 1) . ")", [
-                    'destination' => $destination->target_url,
-                    'error' => $e->getMessage()
-                ]);
-            }
-
-            $retryCount++;
-            if ($retryCount < $maxRetries) {
-                // Tunggu sebelum retry (exponential backoff)
-                sleep(pow(2, $retryCount));
-            }
-        }
-
-        Log::error("Failed to forward webhook after {$maxRetries} attempts", [
-            'destination' => $destination->target_url,
-            'sender' => $payload['message']['from']
-        ]);
-
-        return false;
     }
 }
