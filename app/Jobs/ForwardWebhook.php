@@ -11,16 +11,21 @@ class ForwardWebhook implements ShouldQueue
 {
     use Queueable;
 
+    public $tries = 3; // Total percobaan
+    public $backoff = 15; // Delay antar retry dalam detik
+
     protected $payload;
     protected $webhookurl;
+    protected $timeout;
 
     /**
      * Create a new job instance.
      */
-    public function __construct(array $payload, string $webhookurl)
+    public function __construct(array $payload, string $webhookurl, int $timeout)
     {
         $this->payload = $payload;
         $this->webhookurl = $webhookurl;
+        $this->timeout = $timeout;
     }
 
     /**
@@ -28,33 +33,29 @@ class ForwardWebhook implements ShouldQueue
      */
     public function handle()
     {
-        $maxRetry = 3;
-        $retryCount = 0;
+        $response = Http::timeout($this->timeout)->post($this->webhookurl, $this->payload);
 
-        while ($retryCount < $maxRetry) {
-            try {
-                // Lakukan POST request ke webhook_url
-                $response = Http::timeout(10)->post($this->webhookurl, $this->payload);
+        if (!$response->successful()) {
+            Log::warning('Webhook failed, will retry ...', [
+                'url' => $this->webhookurl,
+                'status' => $response->status(),
+            ]);
 
-                if ($response->successful()) {
-                    Log::info('Webhook forward successfully', ['to' => $this->webhookurl, 'status' => $response->status()]);
-                    return;
-                } else {
-                    Log::warning('Failed to forward webhook, retrying ...', ['status' => $response->status()]);
-                }
-            } catch (\Exception $e) {
-                Log::error('Error forwarding webhook, retrying ...', ['error' => $e->getMessage()]);
-            }
-
-            $retryCount++;
-            // delay 15 seconds for each retry attempt
-            Log::info("Retry attempt {$retryCount} - Sleeping for 15 seconds");
-            sleep(15);
+            // Throw exception supaya Laravel retry otomatis
+            throw new \Exception('Failed to forward webhook, status: ' . $response->status());
         }
 
-        Log::error("Failed to forward webhook after {$maxRetry} attempts", ['to' => $this->webhookurl]);
+        Log::info('Webhook forwarded successfully', [
+            'url' => $this->webhookurl,
+            'status' => $response->status(),
+        ]);
+    }
 
-        // Throw an exception so the job is marked as failed and moved to failed_jobs table
-        throw new \Exception("Failed to forward webhook to {$this->webhookurl} after {$maxRetry} attempts.");
+    public function failed(\Throwable $exception)
+    {
+        Log::error('Webhook permanentry failed after retries', [
+            'url' => $this->webhookurl,
+            'error' => $exception->getMessage(),
+        ]);
     }
 }
