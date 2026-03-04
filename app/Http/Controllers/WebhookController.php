@@ -73,7 +73,7 @@ class WebhookController extends Controller
             // Forward hanya jika sender terdaftar di mapping
             if ($mapping) {
                 // Dispatch job untuk forward payload ke webhook client
-                ForwardWebhook::dispatch($root, $mapping->webhook_url);
+                ForwardWebhook::dispatch($root, $mapping->webhook_url, $mapping->timeout);
 
                 Log::info('Forward result', [
                     'from' => $from,
