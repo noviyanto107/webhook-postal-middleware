@@ -1,0 +1,51 @@
+FROM php:8.2-fpm
+
+# Set environment proxy
+# ENV http_proxy="http://10.15.3.21:80"
+# ENV https_proxy="http://10.15.3.21:80"
+# ENV HTTP_PROXY="http://10.15.3.21:80"
+# ENV HTTPS_PROXY="http://10.15.3.21:80"
+
+# Install dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    libpng-dev \
+    libjpeg62-turbo-dev \
+    libfreetype6-dev \
+    locales \
+    jpegoptim optipng pngquant gifsicle \
+    vim \
+    curl \
+    libonig-dev \
+    libxml2-dev \
+    libzip-dev \
+    supervisor \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg \
+    && docker-php-ext-install pdo_mysql mbstring exif pcntl bcmath gd zip \
+    && pecl install redis \
+    && docker-php-ext-enable redis
+
+# Clear cache
+RUN apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Install Composer
+COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+
+# Set working directory
+WORKDIR /var/www
+
+# Copy application code and configs
+COPY . /var/www
+COPY docker/supervisor/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+
+# Copy existing application directory permissions
+RUN chown -R www-data:www-data /var/www
+
+# Install PHP dependencies
+RUN composer install --optimize-autoloader --no-dev
+
+# Expose ports
+EXPOSE 9000 80
+
+# Start supervisor to manage php-fpm, nginx, and horizon
+CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/supervisord.conf"]

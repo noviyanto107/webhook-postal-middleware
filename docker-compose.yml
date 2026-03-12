@@ -1,0 +1,37 @@
+services:
+  webhook-app:
+    build:
+      context: .
+      dockerfile: Dockerfile.supervisor
+    container_name: webhook-postal-middleware-app
+    restart: unless-stopped
+    depends_on:
+      - redis
+    networks:
+      - webhook-postal-middleware
+
+  nginx:
+    build:
+      context: .
+      dockerfile: Dockerfile.nginx
+    container_name: webhook-postal-middleware-nginx
+    restart: unless-stopped
+    ports:
+      - "8000:80"
+    depends_on:
+      - webhook-app
+    networks:
+      - webhook-postal-middleware
+
+  redis:
+    image: redis:alpine
+    container_name: webhook-postal-middleware-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    networks:
+      - webhook-postal-middleware
+
+networks:
+  webhook-postal-middleware:
+    driver: bridge
