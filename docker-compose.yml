@@ -1,8 +1,6 @@
 services:
   webhook-app:
-    build:
-      context: .
-      dockerfile: Dockerfile.supervisor
+    image: ghcr.io/noviyanto107/webhook-postal-middleware-app:latest
     container_name: webhook-postal-middleware-app
     restart: unless-stopped
     depends_on:
@@ -11,9 +9,7 @@ services:
       - webhook-postal-middleware
 
   nginx:
-    build:
-      context: .
-      dockerfile: Dockerfile.nginx
+    image: ghcr.io/noviyanto107/webhook-postal-middleware-nginx:latest
     container_name: webhook-postal-middleware-nginx
     restart: unless-stopped
     ports:
